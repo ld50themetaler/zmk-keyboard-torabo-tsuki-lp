@@ -11,6 +11,7 @@
     x-codes = <INPUT_REL_X>;
     y-codes = <INPUT_REL_Y>;
     xy-to-scroll-enabled;
+    y-invert;
     active-layers = <0x10>;
 };
 
