@@ -1,0 +1,265 @@
+/*
+ * Copyright (c) 2026 ld50themetaler
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#define DT_DRV_COMPAT zmk_input_processor_trackball_accel
+
+#include <zephyr/kernel.h>
+#include <zephyr/device.h>
+#include <zephyr/input/input.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/sys/atomic.h>
+#include <zephyr/sys/util.h>
+#include <drivers/input_processor.h>
+
+#if IS_ENABLED(CONFIG_ZMK_CUSTOM_SETTINGS)
+#include <cormoran/zmk/custom_settings.h>
+#include <zmk/event_manager.h>
+#endif
+
+LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
+
+#if DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT)
+
+#define TB_ACCEL_MOTION_SCALE 1000
+#define TB_ACCEL_IDLE_RESET_MS 100
+#define TB_ACCEL_PAIR_WINDOW_MS 30
+#define TB_ACCEL_MIN_LEVEL 0
+#define TB_ACCEL_MAX_LEVEL 5
+#define TB_ACCEL_DEFAULT_LEVEL DT_INST_PROP_OR(0, default_level, 3)
+
+struct tb_accel_preset {
+    int32_t k_coeff;
+    int32_t max_factor;
+};
+
+/* Kugel-1 / Charybdis Mini quadratic curve presets (indices 0..4 => levels 1..5). */
+static const struct tb_accel_preset accel_presets[TB_ACCEL_MAX_LEVEL] = {
+    {10, 2000}, /* Lv1 Gentle (2.00x) */
+    {20, 2750}, /* Lv2 Mild   (2.75x) */
+    {30, 3500}, /* Lv3 Normal (3.50x) [Default] */
+    {45, 4500}, /* Lv4 Swift  (4.50x) */
+    {60, 6000}, /* Lv5 Ultra  (6.00x) */
+};
+
+struct tb_accel_config {
+    int32_t default_level;
+};
+
+struct tb_accel_data {
+    int32_t accum_x;
+    int32_t accum_y;
+    int32_t cur_ax;
+    int32_t last_ay;
+    bool has_cur_ax;
+    int64_t last_move_ms;
+};
+
+static atomic_t tb_accel_level = ATOMIC_INIT(CLAMP(TB_ACCEL_DEFAULT_LEVEL, TB_ACCEL_MIN_LEVEL,
+                                                   TB_ACCEL_MAX_LEVEL));
+
+#if IS_ENABLED(CONFIG_ZMK_CUSTOM_SETTINGS)
+static const struct zmk_custom_setting_value tb_accel_level_option_values[] = {
+    {.type = ZMK_CUSTOM_SETTING_VALUE_TYPE_INT32, .int32_value = 0},
+    {.type = ZMK_CUSTOM_SETTING_VALUE_TYPE_INT32, .int32_value = 1},
+    {.type = ZMK_CUSTOM_SETTING_VALUE_TYPE_INT32, .int32_value = 2},
+    {.type = ZMK_CUSTOM_SETTING_VALUE_TYPE_INT32, .int32_value = 3},
+    {.type = ZMK_CUSTOM_SETTING_VALUE_TYPE_INT32, .int32_value = 4},
+    {.type = ZMK_CUSTOM_SETTING_VALUE_TYPE_INT32, .int32_value = 5},
+};
+
+static const char *const tb_accel_level_option_labels[] = {
+    "OFF (1.0x)",
+    "Gentle (2.0x)",
+    "Mild (2.75x)",
+    "Normal (3.5x)",
+    "Swift (4.5x)",
+    "Ultra (6.0x)",
+};
+
+#define TB_ACCEL_LEVEL_OPTIONS_CONSTRAINT                                                          \
+    {                                                                                              \
+        .type = ZMK_CUSTOM_SETTING_CONSTRAINT_OPTIONS,                                             \
+        .options = {                                                                               \
+            .values = tb_accel_level_option_values,                                                \
+            .labels = tb_accel_level_option_labels,                                                \
+            .count = ARRAY_SIZE(tb_accel_level_option_values),                                     \
+        },                                                                                         \
+    }
+
+ZMK_CUSTOM_SETTING_DEFINE(tb_accel_level_setting, "tb_accel", "level",
+                          ZMK_CUSTOM_SETTING_VALUE_TYPE_INT32,
+                          ZMK_CUSTOM_SETTING_VALUE_INT32(CLAMP(TB_ACCEL_DEFAULT_LEVEL,
+                                                               TB_ACCEL_MIN_LEVEL,
+                                                               TB_ACCEL_MAX_LEVEL)),
+                          ZMK_CUSTOM_SETTING_CONFIDENTIALITY_RPC_PUBLIC,
+                          ZMK_CUSTOM_SETTING_PERMISSION_UNSECURE,
+                          ZMK_CUSTOM_SETTING_PERMISSION_UNSECURE,
+                          TB_ACCEL_LEVEL_OPTIONS_CONSTRAINT);
+
+static void tb_accel_sync_level(void) {
+    int32_t val = TB_ACCEL_DEFAULT_LEVEL;
+    int ret = zmk_custom_setting_get_int32(&tb_accel_level_setting, &val);
+    if (ret == 0) {
+        val = CLAMP(val, TB_ACCEL_MIN_LEVEL, TB_ACCEL_MAX_LEVEL);
+        atomic_set(&tb_accel_level, val);
+        LOG_INF("Trackball accel level updated to %d", val);
+    }
+}
+
+static int tb_accel_settings_listener(const zmk_event_t *eh) {
+    if (as_zmk_custom_settings_initialized(eh) != NULL) {
+        tb_accel_sync_level();
+        return ZMK_EV_EVENT_BUBBLE;
+    }
+
+    const struct zmk_custom_setting_changed *ev = as_zmk_custom_setting_changed(eh);
+    if (ev != NULL && ev->setting == &tb_accel_level_setting) {
+        tb_accel_sync_level();
+    }
+
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(tb_accel_settings, tb_accel_settings_listener);
+ZMK_SUBSCRIPTION(tb_accel_settings, zmk_custom_settings_initialized);
+ZMK_SUBSCRIPTION(tb_accel_settings, zmk_custom_setting_changed);
+#endif /* IS_ENABLED(CONFIG_ZMK_CUSTOM_SETTINGS) */
+
+static int32_t tb_accel_calc_factor(int32_t v, int32_t level) {
+    const struct tb_accel_preset *preset = &accel_presets[level - 1];
+
+    if (v <= 1) {
+        return 250; /* 0.25x: 1-dot micro-precision */
+    }
+    if (v == 2) {
+        return 500; /* 0.50x */
+    }
+    if (v == 3) {
+        return 750; /* 0.75x */
+    }
+    if (v >= 14) {
+        return preset->max_factor;
+    }
+
+    int32_t diff = v - 4;
+    int32_t factor = TB_ACCEL_MOTION_SCALE + preset->k_coeff * diff * diff;
+    return MIN(factor, preset->max_factor);
+}
+
+static void tb_accel_reset_state(struct tb_accel_data *data) {
+    data->accum_x = 0;
+    data->accum_y = 0;
+    data->cur_ax = 0;
+    data->last_ay = 0;
+    data->has_cur_ax = false;
+}
+
+static int tb_accel_handle_event(const struct device *dev, struct input_event *event,
+                                 uint32_t param1, uint32_t param2,
+                                 struct zmk_input_processor_state *state) {
+    ARG_UNUSED(param1);
+    ARG_UNUSED(param2);
+    ARG_UNUSED(state);
+
+    if (event->type != INPUT_EV_REL ||
+        (event->code != INPUT_REL_X && event->code != INPUT_REL_Y)) {
+        return ZMK_INPUT_PROC_CONTINUE;
+    }
+
+    struct tb_accel_data *data = dev->data;
+    int32_t level = (int32_t)atomic_get(&tb_accel_level);
+    if (level <= TB_ACCEL_MIN_LEVEL) {
+        tb_accel_reset_state(data);
+        return ZMK_INPUT_PROC_CONTINUE;
+    }
+    level = CLAMP(level, 1, TB_ACCEL_MAX_LEVEL);
+
+    int64_t now = k_uptime_get();
+    int64_t dt = now - data->last_move_ms;
+    if (dt > TB_ACCEL_IDLE_RESET_MS) {
+        tb_accel_reset_state(data);
+    }
+
+    int32_t val = event->value;
+    if (event->code == INPUT_REL_X) {
+        int32_t ax = (val < 0) ? -val : val;
+        data->cur_ax = ax;
+        data->has_cur_ax = true;
+
+        if (val == 0) {
+            return ZMK_INPUT_PROC_CONTINUE;
+        }
+
+        int32_t ay = (dt <= TB_ACCEL_PAIR_WINDOW_MS) ? data->last_ay : 0;
+        int32_t v = MAX(ax, ay);
+
+        if ((val > 0 && data->accum_x < 0) || (val < 0 && data->accum_x > 0)) {
+            data->accum_x = 0;
+        }
+
+        data->accum_x += val * tb_accel_calc_factor(v, level);
+        int32_t out = data->accum_x / TB_ACCEL_MOTION_SCALE;
+        data->accum_x -= out * TB_ACCEL_MOTION_SCALE;
+        event->value = (int16_t)CLAMP(out, -127, 127);
+        data->last_move_ms = now;
+    } else {
+        int32_t ay = (val < 0) ? -val : val;
+        int32_t ax = data->has_cur_ax ? data->cur_ax : 0;
+        data->has_cur_ax = false;
+        data->last_ay = ay;
+
+        if (val == 0) {
+            /* Keep sync=true intact so any preceding X event is flushed. */
+            return ZMK_INPUT_PROC_CONTINUE;
+        }
+
+        int32_t v = MAX(ax, ay);
+
+        if ((val > 0 && data->accum_y < 0) || (val < 0 && data->accum_y > 0)) {
+            data->accum_y = 0;
+        }
+
+        data->accum_y += val * tb_accel_calc_factor(v, level);
+        int32_t out = data->accum_y / TB_ACCEL_MOTION_SCALE;
+        data->accum_y -= out * TB_ACCEL_MOTION_SCALE;
+        event->value = (int16_t)CLAMP(out, -127, 127);
+        data->last_move_ms = now;
+    }
+
+    return ZMK_INPUT_PROC_CONTINUE;
+}
+
+static int tb_accel_init(const struct device *dev) {
+    const struct tb_accel_config *cfg = dev->config;
+    struct tb_accel_data *data = dev->data;
+
+    tb_accel_reset_state(data);
+    data->last_move_ms = 0;
+
+#if !IS_ENABLED(CONFIG_ZMK_CUSTOM_SETTINGS)
+    atomic_set(&tb_accel_level, CLAMP(cfg->default_level, TB_ACCEL_MIN_LEVEL, TB_ACCEL_MAX_LEVEL));
+#else
+    ARG_UNUSED(cfg);
+#endif
+
+    return 0;
+}
+
+static const struct zmk_input_processor_driver_api tb_accel_driver_api = {
+    .handle_event = tb_accel_handle_event,
+};
+
+#define TB_ACCEL_INST(n)                                                                           \
+    static const struct tb_accel_config tb_accel_config_##n = {                                    \
+        .default_level = DT_INST_PROP_OR(n, default_level, 3),                                     \
+    };                                                                                             \
+    static struct tb_accel_data tb_accel_data_##n;                                                 \
+    DEVICE_DT_INST_DEFINE(n, tb_accel_init, NULL, &tb_accel_data_##n, &tb_accel_config_##n,        \
+                          POST_KERNEL, CONFIG_KERNEL_INIT_PRIORITY_DEFAULT, &tb_accel_driver_api);
+
+DT_INST_FOREACH_STATUS_OKAY(TB_ACCEL_INST)
+
+#endif /* DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT) */

@@ -6,8 +6,16 @@
 #include <behaviors/runtime_macro.dtsi>
 #include <behaviors/runtime_tapdance.dtsi>
 
+/ {
+    zip_trackball_accel: zip_trackball_accel {
+        compatible = "zmk,input-processor-trackball-accel";
+        #input-processor-cells = <0>;
+        default-level = <3>;
+    };
+};
+
 &pointing_listener {
-    input-processors = <&zip_xy_transform (INPUT_TRANSFORM_X_INVERT | INPUT_TRANSFORM_Y_INVERT) &mouse_runtime_input_processor &scroll_runtime_input_processor>;
+    input-processors = <&zip_xy_transform (INPUT_TRANSFORM_X_INVERT | INPUT_TRANSFORM_Y_INVERT) &scroll_runtime_input_processor &zip_trackball_accel &mouse_runtime_input_processor>;
 };
 
 &scroll_runtime_input_processor {
