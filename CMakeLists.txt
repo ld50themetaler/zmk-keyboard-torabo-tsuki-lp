@@ -4,6 +4,6 @@ if(CONFIG_SHIELD_TORABO_TSUKI_LP_LEFT OR CONFIG_SHIELD_TORABO_TSUKI_LP_RIGHT)
   zephyr_library_sources(
     src/board.c
     src/mini_trackpad_init_reg.c
-    src/input_processor_trackball_accel.c
   )
+  target_sources(app PRIVATE src/input_processor_trackball_accel.c)
 endif()

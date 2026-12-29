@@ -17,6 +17,9 @@
 #if IS_ENABLED(CONFIG_ZMK_CUSTOM_SETTINGS)
 #include <cormoran/zmk/custom_settings.h>
 #include <zmk/event_manager.h>
+#if IS_ENABLED(CONFIG_ZMK_STUDIO_RPC)
+#include <zmk/studio/custom.h>
+#endif
 #endif
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
@@ -88,6 +91,22 @@ static const char *const tb_accel_level_option_labels[] = {
             .count = ARRAY_SIZE(tb_accel_level_option_values),                                     \
         },                                                                                         \
     }
+
+#if IS_ENABLED(CONFIG_ZMK_STUDIO_RPC)
+static struct zmk_rpc_custom_subsystem_meta tb_accel_custom_settings_meta = {
+    ZMK_RPC_CUSTOM_SUBSYSTEM_UI_URLS(),
+    .security = ZMK_STUDIO_RPC_HANDLER_UNSECURED,
+};
+
+static bool tb_accel_handle_request(const zmk_custom_CallRequest *req, pb_callback_t *res) {
+    ARG_UNUSED(req);
+    ARG_UNUSED(res);
+
+    return false;
+}
+
+ZMK_RPC_CUSTOM_SUBSYSTEM(tb_accel, &tb_accel_custom_settings_meta, tb_accel_handle_request);
+#endif /* IS_ENABLED(CONFIG_ZMK_STUDIO_RPC) */
 
 ZMK_CUSTOM_SETTING_DEFINE(tb_accel_level_setting, "tb_accel", "level",
                           ZMK_CUSTOM_SETTING_VALUE_TYPE_INT32,
