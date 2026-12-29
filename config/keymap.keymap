@@ -92,7 +92,7 @@
 &trans  &kp F1              &kp F2   &kp F3           &kp F4               &kp F5                   &trans            &kp HOME   &kp PAGE_DOWN  &kp PG_UP  &kp END    &trans
 &trans  &kp F6              &kp F7   &kp F8           &kp F9               &kp F10  &trans  &trans  &macro_alt_grave  &kp LEFT   &kp DOWN       &kp UP     &kp RIGHT  &trans
 &trans  &mt LEFT_SHIFT F11  &kp F12  &kp PRINTSCREEN  &kp PAUSE_BREAK      &kp INS  &trans  &trans  &mkp MCLK         &mkp LCLK  &mo 4          &mkp RCLK  &trans     &trans
-&trans  &trans              &trans   &trans           &mt LEFT_ALT DELETE  &trans   &trans  &trans  &mo 3             &trans     &trans         &trans     &trans     &trans
+&trans  &trans              &trans   &trans           &mt LEFT_ALT DELETE  &trans   &trans  &trans  &trans            &trans     &trans         &trans     &trans     &trans
             >;
         };
 
@@ -102,7 +102,7 @@
 &trans  &kp N1  &kp N2  &kp N3      &kp N4  &kp N5                   &kp N6     &kp N7                &kp N8     &kp N9     &kp N0     &trans
 &trans  &trans  &trans  &kp ESCAPE  &trans  &kp TAB  &trans  &trans  &kp LBKT   &kp RIGHT_BRACKET     &kp SLASH  &kp EQUAL  &kp MINUS  &trans
 &trans  &trans  &trans  &trans      &trans  &trans   &trans  &trans  &kp GRAVE  &kp NON_US_BACKSLASH  &trans     &trans     &trans     &trans
-&trans  &trans  &trans  &trans      &trans  &mo 3    &trans  &trans  &trans     &trans                &trans     &trans     &trans     &trans
+&trans  &trans  &trans  &trans      &trans  &trans   &trans  &trans  &trans     &trans                &trans     &trans     &trans     &trans
             >;
         };
 
