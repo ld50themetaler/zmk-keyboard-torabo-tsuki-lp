@@ -15,6 +15,10 @@
 #include <drivers/input_processor.h>
 #include <zmk/keymap.h>
 
+#if IS_ENABLED(CONFIG_PAW3222)
+#include "paw3222.h"
+#endif
+
 #if IS_ENABLED(CONFIG_ZMK_CUSTOM_SETTINGS)
 #include <cormoran/zmk/custom_settings.h>
 #include <zmk/event_manager.h>
@@ -34,8 +38,11 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define TB_ACCEL_MAX_LEVEL 5
 #define TB_ACCEL_DEFAULT_LEVEL DT_INST_PROP_OR(0, default_level, 3)
 
+#define TB_ACCEL_REF_POLL_MS 15
 #define TB_ACCEL_KNEE_V 8
 #define TB_ACCEL_SAT_V 18
+#define TB_ACCEL_KNEE_V10 (TB_ACCEL_KNEE_V * 10)
+#define TB_ACCEL_SAT_V10 (TB_ACCEL_SAT_V * 10)
 
 #define TB_ACCEL_LOW_MIN 0
 #define TB_ACCEL_LOW_MAX 3
@@ -212,24 +219,40 @@ ZMK_SUBSCRIPTION(tb_accel_settings, zmk_custom_settings_initialized);
 ZMK_SUBSCRIPTION(tb_accel_settings, zmk_custom_setting_changed);
 #endif /* IS_ENABLED(CONFIG_ZMK_CUSTOM_SETTINGS) */
 
-static int32_t tb_accel_calc_factor(int32_t v, int32_t level, int32_t low_mode) {
-    if (v <= 0) {
+static int32_t tb_accel_get_poll_ms(void) {
+#if IS_ENABLED(CONFIG_PAW3222)
+    return CLAMP((int32_t)paw32xx_get_active_poll_interval_ms(), 4, 30);
+#else
+    return TB_ACCEL_REF_POLL_MS;
+#endif
+}
+
+static int32_t tb_accel_calc_factor(int32_t v10, int32_t level, int32_t low_mode) {
+    if (v10 <= 0) {
         return TB_ACCEL_MOTION_SCALE;
     }
-    if (v < TB_ACCEL_KNEE_V) {
-        return low_speed_curves[low_mode][v - 1];
+    if (v10 < TB_ACCEL_KNEE_V10) {
+        if (v10 <= 10) {
+            return low_speed_curves[low_mode][0];
+        }
+        int32_t idx = v10 / 10;
+        int32_t rem = v10 % 10;
+        int32_t c0 = low_speed_curves[low_mode][idx - 1];
+        int32_t c1 = (idx < TB_ACCEL_KNEE_V - 1) ? low_speed_curves[low_mode][idx]
+                                                 : TB_ACCEL_MOTION_SCALE;
+        return c0 + ((c1 - c0) * rem) / 10;
     }
-    if (level <= TB_ACCEL_MIN_LEVEL || v == TB_ACCEL_KNEE_V) {
+    if (level <= TB_ACCEL_MIN_LEVEL || v10 == TB_ACCEL_KNEE_V10) {
         return TB_ACCEL_MOTION_SCALE;
     }
 
     const struct tb_accel_preset *preset = &accel_presets[level - 1];
-    if (v >= TB_ACCEL_SAT_V) {
+    if (v10 >= TB_ACCEL_SAT_V10) {
         return preset->max_factor;
     }
 
-    int32_t diff = v - TB_ACCEL_KNEE_V;
-    int32_t factor = TB_ACCEL_MOTION_SCALE + preset->k_coeff * diff * diff;
+    int32_t diff10 = v10 - TB_ACCEL_KNEE_V10;
+    int32_t factor = TB_ACCEL_MOTION_SCALE + (preset->k_coeff * diff10 * diff10) / 100;
     return MIN(factor, preset->max_factor);
 }
 
@@ -298,6 +321,7 @@ static int tb_accel_handle_event(const struct device *dev, struct input_event *e
     }
 
     int32_t val = event->value;
+    int32_t poll_ms = tb_accel_get_poll_ms();
     if (event->code == INPUT_REL_X) {
         int32_t ax = (val < 0) ? -val : val;
         data->cur_ax = ax;
@@ -309,12 +333,13 @@ static int tb_accel_handle_event(const struct device *dev, struct input_event *e
 
         int32_t ay = (dt <= TB_ACCEL_PAIR_WINDOW_MS) ? data->last_ay : 0;
         int32_t v = MAX(ax, ay);
+        int32_t v10 = (v * TB_ACCEL_REF_POLL_MS * 10 + poll_ms / 2) / poll_ms;
 
         if ((val > 0 && data->accum_x < 0) || (val < 0 && data->accum_x > 0)) {
             data->accum_x = 0;
         }
 
-        data->accum_x += val * tb_accel_calc_factor(v, level, low_mode);
+        data->accum_x += val * tb_accel_calc_factor(v10, level, low_mode);
         int32_t out = data->accum_x / TB_ACCEL_MOTION_SCALE;
         data->accum_x -= out * TB_ACCEL_MOTION_SCALE;
         event->value = (int16_t)CLAMP(out, -127, 127);
@@ -331,12 +356,13 @@ static int tb_accel_handle_event(const struct device *dev, struct input_event *e
         }
 
         int32_t v = MAX(ax, ay);
+        int32_t v10 = (v * TB_ACCEL_REF_POLL_MS * 10 + poll_ms / 2) / poll_ms;
 
         if ((val > 0 && data->accum_y < 0) || (val < 0 && data->accum_y > 0)) {
             data->accum_y = 0;
         }
 
-        data->accum_y += val * tb_accel_calc_factor(v, level, low_mode);
+        data->accum_y += val * tb_accel_calc_factor(v10, level, low_mode);
         int32_t out = data->accum_y / TB_ACCEL_MOTION_SCALE;
         data->accum_y -= out * TB_ACCEL_MOTION_SCALE;
         event->value = (int16_t)CLAMP(out, -127, 127);
