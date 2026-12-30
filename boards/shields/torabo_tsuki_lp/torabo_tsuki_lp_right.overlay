@@ -18,12 +18,17 @@
     input-processors = <&zip_xy_transform (INPUT_TRANSFORM_X_INVERT | INPUT_TRANSFORM_Y_INVERT) &scroll_runtime_input_processor &zip_trackball_accel &mouse_runtime_input_processor>;
 };
 
+&mouse_runtime_input_processor {
+    axis-snap-mode = <0>;
+};
+
 &scroll_runtime_input_processor {
     x-codes = <INPUT_REL_X>;
     y-codes = <INPUT_REL_Y>;
     xy-to-scroll-enabled;
     y-invert;
     active-layers = <0x10>;
+    axis-snap-mode = <2>;
 };
 
 &size_s_transform {
