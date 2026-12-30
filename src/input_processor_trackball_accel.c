@@ -13,6 +13,7 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 #include <drivers/input_processor.h>
+#include <zmk/keymap.h>
 
 #if IS_ENABLED(CONFIG_ZMK_CUSTOM_SETTINGS)
 #include <cormoran/zmk/custom_settings.h>
@@ -64,6 +65,7 @@ static const int32_t low_speed_curves[TB_ACCEL_LOW_MAX + 1][TB_ACCEL_KNEE_V - 1]
 
 struct tb_accel_config {
     int32_t default_level;
+    uint32_t bypass_layers;
 };
 
 struct tb_accel_data {
@@ -239,6 +241,28 @@ static void tb_accel_reset_state(struct tb_accel_data *data) {
     data->has_cur_ax = false;
 }
 
+static bool tb_accel_is_bypass_layer_active(uint32_t mask) {
+    if (mask == 0) {
+        return false;
+    }
+
+    uint32_t remaining = mask;
+    int layer_idx = 0;
+
+    while (remaining != 0 && layer_idx < ZMK_KEYMAP_LAYERS_LEN) {
+        if (remaining & 1U) {
+            zmk_keymap_layer_id_t layer_id = zmk_keymap_layer_index_to_id(layer_idx);
+            if (layer_id != ZMK_KEYMAP_LAYER_ID_INVAL && zmk_keymap_layer_active(layer_id)) {
+                return true;
+            }
+        }
+        remaining >>= 1;
+        layer_idx++;
+    }
+
+    return false;
+}
+
 static int tb_accel_handle_event(const struct device *dev, struct input_event *event,
                                  uint32_t param1, uint32_t param2,
                                  struct zmk_input_processor_state *state) {
@@ -251,7 +275,13 @@ static int tb_accel_handle_event(const struct device *dev, struct input_event *e
         return ZMK_INPUT_PROC_CONTINUE;
     }
 
+    const struct tb_accel_config *cfg = dev->config;
     struct tb_accel_data *data = dev->data;
+    if (tb_accel_is_bypass_layer_active(cfg->bypass_layers)) {
+        tb_accel_reset_state(data);
+        return ZMK_INPUT_PROC_CONTINUE;
+    }
+
     int32_t level = CLAMP((int32_t)atomic_get(&tb_accel_level), TB_ACCEL_MIN_LEVEL,
                           TB_ACCEL_MAX_LEVEL);
     int32_t low_mode = CLAMP((int32_t)atomic_get(&tb_accel_low_speed), TB_ACCEL_LOW_MIN,
@@ -339,6 +369,7 @@ static const struct zmk_input_processor_driver_api tb_accel_driver_api = {
 #define TB_ACCEL_INST(n)                                                                           \
     static const struct tb_accel_config tb_accel_config_##n = {                                    \
         .default_level = DT_INST_PROP_OR(n, default_level, 3),                                     \
+        .bypass_layers = DT_INST_PROP_OR(n, bypass_layers, 0),                                     \
     };                                                                                             \
     static struct tb_accel_data tb_accel_data_##n;                                                 \
     DEVICE_DT_INST_DEFINE(n, tb_accel_init, NULL, &tb_accel_data_##n, &tb_accel_config_##n,        \

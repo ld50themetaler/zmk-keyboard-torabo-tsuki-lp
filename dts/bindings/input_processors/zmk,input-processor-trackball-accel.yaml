@@ -12,3 +12,7 @@ properties:
     type: int
     default: 3
     description: Default acceleration level (0=OFF, 1=Gentle, 2=Mild, 3=Normal, 4=Swift, 5=Ultra)
+  bypass-layers:
+    type: int
+    default: 0
+    description: Bitmask of layers where acceleration and low-speed deceleration are bypassed (e.g. sniping layer)

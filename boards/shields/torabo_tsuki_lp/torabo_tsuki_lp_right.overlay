@@ -1,6 +1,7 @@
 #include "torabo_tsuki_lp.dtsi"
 #include <input/processors.dtsi>
 #include <dt-bindings/zmk/input_transform.h>
+#include <dt-bindings/zmk/keys.h>
 #include <input/processors/runtime-input-processor.dtsi>
 #include <behaviors/runtime-input-processor.dtsi>
 #include <behaviors/runtime_macro.dtsi>
@@ -11,11 +12,30 @@
         compatible = "zmk,input-processor-trackball-accel";
         #input-processor-cells = <0>;
         default-level = <3>;
+        bypass-layers = <0x20>;
+    };
+
+    snipe_runtime_input_processor: snipe_runtime_input_processor {
+        compatible = "zmk,input-processor-runtime";
+        processor-label = "snipe";
+        type = <INPUT_EV_REL>;
+        x-codes = <INPUT_REL_X>;
+        y-codes = <INPUT_REL_Y>;
+        scale-multiplier = <7>;
+        scale-divisor = <20>;
+        rotation-degrees = <0>;
+        track-remainders;
+        active-layers = <0x20>;
+        axis-snap-mode = <0>;
+        temp-layer-transparent-behavior = <&trans>;
+        temp-layer-kp-behavior = <&kp>;
+        temp-layer-keep-keycodes = <LEFT_CONTROL LEFT_SHIFT LEFT_ALT LEFT_GUI RIGHT_CONTROL RIGHT_SHIFT RIGHT_ALT RIGHT_GUI>;
+        #input-processor-cells = <0>;
     };
 };
 
 &pointing_listener {
-    input-processors = <&zip_xy_transform (INPUT_TRANSFORM_X_INVERT | INPUT_TRANSFORM_Y_INVERT) &scroll_runtime_input_processor &zip_trackball_accel &mouse_runtime_input_processor>;
+    input-processors = <&zip_xy_transform (INPUT_TRANSFORM_X_INVERT | INPUT_TRANSFORM_Y_INVERT) &scroll_runtime_input_processor &zip_trackball_accel &snipe_runtime_input_processor &mouse_runtime_input_processor>;
 };
 
 &mouse_runtime_input_processor {
