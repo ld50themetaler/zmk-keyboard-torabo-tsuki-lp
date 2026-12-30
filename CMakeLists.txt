@@ -5,5 +5,8 @@ if(CONFIG_SHIELD_TORABO_TSUKI_LP_LEFT OR CONFIG_SHIELD_TORABO_TSUKI_LP_RIGHT)
     src/board.c
     src/mini_trackpad_init_reg.c
   )
-  target_sources(app PRIVATE src/input_processor_trackball_accel.c)
+  target_sources(app PRIVATE
+    src/input_processor_trackball_accel.c
+    src/studio_ble_prospector_bridge.c
+  )
 endif()
