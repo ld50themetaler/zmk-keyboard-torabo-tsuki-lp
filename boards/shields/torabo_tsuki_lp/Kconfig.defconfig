@@ -16,4 +16,7 @@ config INPUT
 config ZMK_MOUSE
     default y
  
+config ZMK_BOARD_COMPAT
+    default y
+
 endif
